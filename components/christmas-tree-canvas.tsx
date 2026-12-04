@@ -29,11 +29,13 @@ export interface ChristmasTreeCanvasProps {
   wishRevealed: boolean;
   auroraOpen?: boolean;
   galaxyOpen?: boolean;
+  recordingMode?: boolean;
   indexSwipeImpulseRef: React.MutableRefObject<number>;
   keyboardYawVelRef: React.MutableRefObject<number>;
   resetSignal: number;
   starKindleSignal?: number;
   onStarClick?: () => void;
+  onCanvasReady?: (canvas: HTMLCanvasElement) => void;
   onFpsSample: (fps: number) => void;
 }
 
@@ -1424,13 +1426,17 @@ function ChristmasSceneContent({
 export function ChristmasTreeCanvas(props: ChristmasTreeCanvasProps) {
   return (
     <Canvas
-      dpr={props.tier === "lite" ? [1, 1.5] : [1, 2]}
+      dpr={props.recordingMode ? [1.5, 3] : props.tier === "lite" ? [1, 1.5] : [1, 2]}
       camera={{ position: [0, 0.35, 9.5], fov: 42, near: 0.1, far: 100 }}
       gl={{
         antialias: true,
+        preserveDrawingBuffer: true,
         powerPreference: "high-performance",
         toneMapping: THREE.ACESFilmicToneMapping,
         toneMappingExposure: 1.05,
+      }}
+      onCreated={({ gl }) => {
+        props.onCanvasReady?.(gl.domElement);
       }}
       style={{ width: "100%", height: "100%", display: "block" }}
     >

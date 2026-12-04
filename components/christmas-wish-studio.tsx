@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Download, RotateCcw, Square, Video, X } from "lucide-react";
 import { detectInitialPerformanceTier } from "../lib/ascii-scene";
 import type { PublicWishItem } from "../lib/blessing-cards";
 import type { QualityTier } from "../lib/douyin-tree-geometry";
@@ -8,6 +9,12 @@ import {
   MediaPipeHandsController,
   type HandsTelemetry,
 } from "../lib/mediapipe-hands";
+import {
+  RECORDING_MAX_SECONDS,
+  startCanvas16x9Recording,
+  type CanvasRecorderSession,
+  type RecordedVideoResult,
+} from "../lib/video-recorder";
 import { DEFAULT_WISH_TEXT, validateWish } from "../lib/wish-rules";
 import { ChristmasTreeCanvas } from "./christmas-tree-canvas";
 import {
@@ -35,6 +42,9 @@ async function fetchPublicWishes(limit = 40): Promise<PublicWishItem[] | null> {
 
 export function ChristmasWishStudio() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasElRef = useRef<HTMLCanvasElement | null>(null);
+  const recorderSessionRef = useRef<CanvasRecorderSession | null>(null);
+  const recordingStartTimerRef = useRef<number>(0);
   const handsControllerRef = useRef<MediaPipeHandsController | null>(null);
   const indexSwipeImpulseRef = useRef<number>(0);
   const keyboardYawVelRef = useRef<number>(0);
@@ -78,6 +88,13 @@ export function ChristmasWishStudio() {
   // Plan A: gentle delayed snow-mist invite capsule (appears at ~1.25s, disappears permanently once chosen/dismissed)
   const [inviteReady, setInviteReady] = useState(false);
   const [inviteDismissed, setInviteDismissed] = useState(false);
+
+  // 16:9 video recording state
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingRemainingSec, setRecordingRemainingSec] = useState(RECORDING_MAX_SECONDS);
+  const [recordedVideo, setRecordedVideo] = useState<RecordedVideoResult | null>(null);
+  const [recordError, setRecordError] = useState<string | null>(null);
+  const [savingVideo, setSavingVideo] = useState(false);
 
   useEffect(() => {
     mountedAtRef.current = performance.now();
@@ -200,11 +217,155 @@ export function ChristmasWishStudio() {
 
   useEffect(() => {
     return () => {
+      if (recordingStartTimerRef.current) {
+        window.clearTimeout(recordingStartTimerRef.current);
+        recordingStartTimerRef.current = 0;
+      }
+      recorderSessionRef.current?.cancel();
+      recorderSessionRef.current = null;
       handsControllerRef.current?.destroy();
       handsControllerRef.current = null;
       cameraActiveRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    const urlToRevoke = recordedVideo?.url;
+    return () => {
+      if (urlToRevoke) {
+        URL.revokeObjectURL(urlToRevoke);
+      }
+    };
+  }, [recordedVideo]);
+
+  const handleCanvasReady = useCallback((canvas: HTMLCanvasElement) => {
+    canvasElRef.current = canvas;
+  }, []);
+
+  const stopVideoRecording = useCallback(() => {
+    if (recordingStartTimerRef.current) {
+      window.clearTimeout(recordingStartTimerRef.current);
+      recordingStartTimerRef.current = 0;
+    }
+    if (!recorderSessionRef.current) {
+      setIsRecording(false);
+      setRecordingRemainingSec(RECORDING_MAX_SECONDS);
+      return;
+    }
+    recorderSessionRef.current.stop();
+  }, []);
+
+  const cancelVideoRecording = useCallback(() => {
+    if (recordingStartTimerRef.current) {
+      window.clearTimeout(recordingStartTimerRef.current);
+      recordingStartTimerRef.current = 0;
+    }
+    recorderSessionRef.current?.cancel();
+    recorderSessionRef.current = null;
+    setIsRecording(false);
+    setRecordingRemainingSec(RECORDING_MAX_SECONDS);
+  }, []);
+
+  const startVideoRecording = useCallback(() => {
+    if (isRecording) return;
+    const canvas = canvasElRef.current;
+    if (!canvas) {
+      setRecordError("3D 画布仍在初始化，请稍后再试。");
+      return;
+    }
+
+    setRecordError(null);
+    setRecordedVideo(null);
+    setInviteDismissed(true);
+    setIsRecording(true);
+    setRecordingRemainingSec(RECORDING_MAX_SECONDS);
+
+    // Wait briefly so the 16:9 viewport layout & R3F camera resize settle cleanly before frame 1
+    recordingStartTimerRef.current = window.setTimeout(() => {
+      recordingStartTimerRef.current = 0;
+      const liveCanvas = canvasElRef.current;
+      if (!liveCanvas) {
+        setIsRecording(false);
+        return;
+      }
+      try {
+        const session = startCanvas16x9Recording({
+          sourceCanvas: liveCanvas,
+          durationSec: RECORDING_MAX_SECONDS,
+          fps: 30,
+          onTick: (_elapsed, remaining) => {
+            setRecordingRemainingSec(Math.ceil(remaining));
+          },
+        });
+        recorderSessionRef.current = session;
+        void session.done
+          .then((result) => {
+            recorderSessionRef.current = null;
+            setIsRecording(false);
+            setRecordingRemainingSec(RECORDING_MAX_SECONDS);
+            if (result) {
+              setRecordedVideo(result);
+            }
+          })
+          .catch((err: unknown) => {
+            recorderSessionRef.current = null;
+            setIsRecording(false);
+            setRecordingRemainingSec(RECORDING_MAX_SECONDS);
+            setRecordError(
+              err instanceof Error ? err.message : "录制视频失败，请重试。",
+            );
+          });
+      } catch (err: unknown) {
+        recorderSessionRef.current = null;
+        setIsRecording(false);
+        setRecordingRemainingSec(RECORDING_MAX_SECONDS);
+        setRecordError(
+          err instanceof Error ? err.message : "当前浏览器不支持录制视频。",
+        );
+      }
+    }, 180);
+  }, [isRecording]);
+
+  const triggerVideoDownload = useCallback((video: RecordedVideoResult) => {
+    const link = document.createElement("a");
+    link.href = video.url;
+    link.download = video.filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }, []);
+
+  const handleSaveRecordedVideo = useCallback(async () => {
+    if (!recordedVideo || savingVideo) return;
+    setSavingVideo(true);
+    try {
+      const isTouchMobile =
+        typeof navigator !== "undefined" &&
+        /iPhone|iPad|iPod|Android|Mobile/i.test(navigator.userAgent);
+      if (isTouchMobile && typeof navigator.share === "function") {
+        const file = new File([recordedVideo.blob], recordedVideo.filename, {
+          type: recordedVideo.mimeType,
+        });
+        if (typeof navigator.canShare === "function" && navigator.canShare({ files: [file] })) {
+          try {
+            await navigator.share({
+              files: [file],
+              title: "3D 圣诞树 16:9 视频",
+            });
+            return;
+          } catch (err: unknown) {
+            // User explicitly dismissed the share sheet; do not force a duplicate download
+            if (err instanceof DOMException && err.name === "AbortError") {
+              return;
+            }
+          }
+        }
+      }
+      triggerVideoDownload(recordedVideo);
+    } finally {
+      setSavingVideo(false);
+    }
+  }, [recordedVideo, savingVideo, triggerVideoDownload]);
 
   // Keyboard shortcuts (zero UI clutter):
   // - C: toggle gesture camera on/off
@@ -343,16 +504,28 @@ export function ChristmasWishStudio() {
           : "输入心愿并点击提交";
 
   const showGestureInvite =
-    stage === "tree" && inviteReady && !inviteDismissed && !showCameraHud;
+    stage === "tree" &&
+    inviteReady &&
+    !inviteDismissed &&
+    !showCameraHud &&
+    !isRecording &&
+    !recordedVideo;
+
+  const showRecordControl =
+    (stage === "tree" || stage === "wish") && !recordedVideo;
 
   return (
-    <div className="fixed inset-0 h-dvh w-screen overflow-hidden bg-[#060b1d] text-slate-100 select-none">
+    <div className="fixed inset-0 flex h-dvh w-screen items-center justify-center overflow-hidden bg-[#060b1d] text-slate-100 select-none">
       {/* Hidden local-only camera video element for MediaPipe Hands (off by default; press C to toggle) */}
       <video ref={videoRef} playsInline muted className="hidden" />
 
-      {/* Fullscreen Pure 3D Christmas Tree, Exclusive Wish Particles, & Galaxy Starfield Stage */}
+      {/* Fullscreen Pure 3D Christmas Tree Stage (switches to exact 16:9 viewfinder while recording) */}
       <div
-        className="absolute inset-0 h-full w-full cursor-grab active:cursor-grabbing"
+        className={
+          isRecording
+            ? "relative aspect-video w-full max-h-full max-w-[calc(100dvh*16/9)] cursor-grab overflow-hidden ring-1 ring-amber-200/35 active:cursor-grabbing"
+            : "absolute inset-0 h-full w-full cursor-grab active:cursor-grabbing"
+        }
         aria-label="3D 圣诞树互动舞台"
       >
         <ChristmasTreeCanvas
@@ -361,14 +534,149 @@ export function ChristmasWishStudio() {
           wishRevealed={stage === "wish"}
           auroraOpen={stage === "aurora"}
           galaxyOpen={stage === "galaxy"}
+          recordingMode={isRecording}
           indexSwipeImpulseRef={indexSwipeImpulseRef}
           keyboardYawVelRef={keyboardYawVelRef}
           resetSignal={resetSignal}
           starKindleSignal={starKindleSignal}
           onStarClick={openAurora}
+          onCanvasReady={handleCanvasReady}
           onFpsSample={handleFpsSample}
         />
       </div>
+
+      {/* Top-right restrained 16:9 video recording pill */}
+      {showRecordControl && (
+        <div
+          className="fixed top-4 right-4 z-40 flex flex-col items-end gap-2 sm:top-5 sm:right-5"
+          style={{ fontFamily: "var(--font-wish)" }}
+        >
+          {!isRecording ? (
+            <button
+              type="button"
+              onClick={startVideoRecording}
+              className="inline-flex items-center gap-2 rounded-full border border-white/[0.14] bg-[#0a1636]/[0.42] px-3.5 py-2 text-xs font-medium tracking-[0.03em] text-[#FAF5EC]/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_12px_32px_rgba(2,8,28,0.42)] backdrop-blur-[16px] transition duration-200 hover:border-amber-200/45 hover:bg-[#10204c]/[0.58] hover:text-amber-100 active:scale-95"
+            >
+              <Video className="h-3.5 w-3.5 text-amber-200/90" />
+              <span>保存 16:9 视频</span>
+            </button>
+          ) : (
+            <div className="inline-flex items-center gap-2 rounded-full border border-amber-200/35 bg-[#0a1636]/[0.72] py-1.5 pr-2 pl-3.5 text-xs text-[#FAF5EC] shadow-[0_12px_36px_rgba(2,8,28,0.55)] backdrop-blur-[16px]">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-rose-400 shadow-[0_0_10px_rgba(251,113,133,0.95)]" />
+              <span className="tabular-nums">
+                16:9 录制中 · {String(recordingRemainingSec).padStart(2, "0")}s
+              </span>
+              <button
+                type="button"
+                onClick={stopVideoRecording}
+                className="inline-flex items-center gap-1 rounded-full border border-amber-200/35 bg-amber-200/[0.16] px-2.5 py-1 text-[11px] font-medium text-amber-100 transition hover:bg-amber-200/[0.28]"
+              >
+                <Square className="h-2.5 w-2.5 fill-current" />
+                <span>完成</span>
+              </button>
+              <button
+                type="button"
+                onClick={cancelVideoRecording}
+                aria-label="取消录制"
+                className="inline-flex h-6 w-6 items-center justify-center rounded-full text-[#E6DDD0]/70 transition hover:bg-white/[0.1] hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {recordError && (
+            <div className="flex max-w-[280px] items-center gap-2 rounded-2xl border border-rose-300/30 bg-[#1a0d1e]/80 px-3 py-2 text-[11px] leading-relaxed text-rose-100 backdrop-blur-md">
+              <span>{recordError}</span>
+              <button
+                type="button"
+                onClick={() => setRecordError(null)}
+                aria-label="关闭提示"
+                className="shrink-0 text-rose-200/75 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 16:9 Recorded Video Preview & Save Overlay */}
+      {recordedVideo && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#03081a]/72 px-4 backdrop-blur-md"
+          style={{ fontFamily: "var(--font-wish)" }}
+          onClick={() => setRecordedVideo(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative w-[min(94vw,640px)] overflow-hidden rounded-[26px] border border-amber-200/28 bg-[#0b1736]/[0.86] p-5 shadow-[inset_0_1px_0_rgba(255,250,238,0.2),0_32px_90px_rgba(0,0,0,0.62)] backdrop-blur-2xl sm:p-6"
+          >
+            <div className="mb-3.5 flex items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-medium tracking-[0.04em] text-[#FFFBF2]">
+                  16:9 圣诞树视频已生成
+                </h2>
+                <p
+                  style={{ fontFamily: "var(--font-meta)" }}
+                  className="mt-0.5 text-[11px] tracking-[0.06em] text-[#E6DDD0]/68 tabular-nums"
+                >
+                  {recordedVideo.width}×{recordedVideo.height} · {recordedVideo.label} ·{" "}
+                  {recordedVideo.durationSec}s
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRecordedVideo(null)}
+                aria-label="关闭视频预览"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/[0.12] bg-white/[0.06] text-[#EFE7D8]/75 transition hover:border-amber-200/35 hover:bg-white/[0.14] hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="overflow-hidden rounded-2xl border border-white/[0.12] bg-[#040814]">
+              <video
+                src={recordedVideo.url}
+                playsInline
+                autoPlay
+                loop
+                muted
+                controls
+                className="aspect-video w-full block bg-[#060b1d] object-contain"
+              />
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={startVideoRecording}
+                className="inline-flex h-10 items-center gap-1.5 rounded-full border border-white/[0.14] bg-white/[0.06] px-4 text-xs font-medium text-[#FAF5EC]/88 transition hover:border-amber-200/35 hover:bg-white/[0.12]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>重新录制</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => triggerVideoDownload(recordedVideo)}
+                className="inline-flex h-10 items-center gap-1.5 rounded-full border border-amber-200/28 bg-amber-200/[0.10] px-4 text-xs font-medium text-amber-100 transition hover:border-amber-200/50 hover:bg-amber-200/[0.20] sm:hidden"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>下载文件</span>
+              </button>
+              <button
+                type="button"
+                disabled={savingVideo}
+                onClick={() => void handleSaveRecordedVideo()}
+                className="inline-flex h-10 items-center gap-2 rounded-full border border-amber-200/50 bg-gradient-to-br from-[#f6dda0] to-[#d4ab5a] px-5 text-xs font-semibold text-[#081229] shadow-[0_8px_24px_rgba(246,204,116,0.28)] transition hover:brightness-105 active:scale-95 disabled:opacity-60"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>{savingVideo ? "准备保存…" : "保存视频"}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Subtle golden starlight fingertip dot ONLY while gesture camera is active and pointing/pinching */}
       {(stage === "tree" || stage === "galaxy") && indexTip && (

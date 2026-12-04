@@ -16,6 +16,11 @@ import {
   buildCommunityWishCard,
   buildGalaxyWishCards,
 } from "../lib/blessing-cards.ts";
+import {
+  compute16x9OutputSize,
+  computeCoverCropRect,
+  pickSupportedVideoMimeType,
+} from "../lib/video-recorder.ts";
 
 test("wish validation enforces single sentence, trims whitespace, and caps at 40 chars", () => {
   assert.equal(WISH_MAX_LENGTH, 40);
@@ -185,4 +190,35 @@ test("buildGalaxyWishCards merges public stored wishes, deduplicates current use
   });
   assert.equal(capped.length, 40);
   assert.equal(capped.some((item) => item.id === "blessing-01"), false);
+});
+
+test("16:9 video recorder picks MP4 when supported, outputs exact 16:9 sizes, and crops cleanly", () => {
+  const mp4 = pickSupportedVideoMimeType((mime) => mime === "video/mp4");
+  assert.equal(mp4?.extension, "mp4");
+  assert.equal(mp4?.label, "MP4");
+
+  const webm = pickSupportedVideoMimeType((mime) => mime === "video/webm;codecs=vp9");
+  assert.equal(webm?.extension, "webm");
+  assert.equal(webm?.label, "WebM");
+
+  const desktop = compute16x9OutputSize(1440);
+  assert.equal(desktop.width, 1920);
+  assert.equal(desktop.height, 1080);
+  assert.equal(desktop.width / desktop.height, 16 / 9);
+
+  const mobile = compute16x9OutputSize(390);
+  assert.equal(mobile.width, 1280);
+  assert.equal(mobile.height, 720);
+  assert.equal(mobile.width / mobile.height, 16 / 9);
+
+  // Portrait source cropped into 16:9 centers vertically without stretching
+  const portraitCrop = computeCoverCropRect(720, 1280, 1280, 720);
+  assert.equal(portraitCrop.sx, 0);
+  assert.equal(portraitCrop.sw, 720);
+  assert.equal(Math.round(portraitCrop.sh), 405);
+  assert.equal(Math.round(portraitCrop.sy), 438);
+
+  // Already 16:9 source needs zero crop
+  const exactCrop = computeCoverCropRect(1280, 720, 1280, 720);
+  assert.deepEqual(exactCrop, { sx: 0, sy: 0, sw: 1280, sh: 720 });
 });
