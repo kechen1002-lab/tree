@@ -41,6 +41,20 @@ export interface ChristmasTreeCanvasProps {
 const DUMMY_OBJ = new THREE.Object3D();
 const CAM_DIR_SCRATCH = new THREE.Vector3();
 
+function computeResponsiveFraming(width: number, height: number) {
+  const aspect = height > 0 ? width / height : 1.6;
+  const isPortrait = aspect < 0.85;
+  // Pull camera smoothly back on portrait phones so the full tree skirt & outer spiral
+  // fit comfortably inside the screen with balanced vertical breathing room.
+  const rawDistance = aspect < 1 ? 6.6 / Math.max(0.38, aspect) : 9.5;
+  const distance = Math.max(9.5, Math.min(14.8, rawDistance));
+  const cameraY = isPortrait ? 0.30 : 0.35;
+  const targetY = isPortrait ? 0.05 : 0.15;
+  // Compensate point sprite size when further away on portrait screens so foliage & mist stay lush.
+  const pointScale = Math.min(1.42, Math.max(1.0, Math.pow(distance / 9.5, 0.78)));
+  return { aspect, isPortrait, distance, cameraY, targetY, pointScale };
+}
+
 const SKY_VERTEX_SHADER = /* glsl */ `
   varying vec3 vWorldPos;
   void main() {
@@ -111,6 +125,7 @@ const FOLIAGE_VERTEX_SHADER = /* glsl */ `
   uniform float uAurora;
   uniform float uGalaxy;
   uniform float uPixelRatio;
+  uniform float uPointScale;
 
   attribute vec3 aScatterPos;
   attribute vec3 aWishPos;
@@ -156,8 +171,9 @@ const FOLIAGE_VERTEX_SHADER = /* glsl */ `
     float wishAlphaMask = mix(nonTextFade, 1.0, isTextParticle);
 
     float wishSize = mix(1.2, 2.0 + aRandom.y * 0.9, isTextParticle);
-    float ptSize = mix(aSize, wishSize, uWish) * depthScale * uPixelRatio;
-    float maxSize = mix(15.5, 3.6, uWish) * uPixelRatio;
+    float ptScale = mix(uPointScale, 1.0 + (uPointScale - 1.0) * 0.55, uWish);
+    float ptSize = mix(aSize, wishSize, uWish) * depthScale * uPixelRatio * ptScale;
+    float maxSize = mix(15.5, 3.6, uWish) * uPixelRatio * ptScale;
     gl_PointSize = (isTextParticle < 0.5 && uWish > 0.52)
       ? 0.0
       : clamp(ptSize, mix(2.8, 1.5, uWish), maxSize);
@@ -250,6 +266,7 @@ const FOLIAGE_FRAGMENT_SHADER = /* glsl */ `
 const VELVET_MIST_VERTEX_SHADER = /* glsl */ `
   uniform float uTime;
   uniform float uPixelRatio;
+  uniform float uPointScale;
   uniform float uTreeVis;
 
   attribute float aProgress;
@@ -283,7 +300,7 @@ const VELVET_MIST_VERTEX_SHADER = /* glsl */ `
     float endFade = smoothstep(0.0, 0.07, aProgress) * smoothstep(1.0, 0.93, aProgress);
 
     float depthScale = clamp(9.8 / max(2.0, -mvPos.z), 0.45, 1.9);
-    gl_PointSize = clamp(aSize * (0.85 + 0.45 * wave) * depthScale * uPixelRatio, 6.0, 44.0 * uPixelRatio);
+    gl_PointSize = clamp(aSize * (0.85 + 0.45 * wave) * depthScale * uPixelRatio * uPointScale, 6.0, 44.0 * uPixelRatio * uPointScale);
 
     // Subtle warm ivory-champagne tint for the velvety soft-focus spiral glow
     vec3 mistTint = mix(vec3(0.96, 0.93, 0.86), vec3(1.0, 0.90, 0.68), 0.44 + 0.40 * wave1);
@@ -312,6 +329,7 @@ const VELVET_MIST_FRAGMENT_SHADER = /* glsl */ `
 const TRAIL_VERTEX_SHADER = /* glsl */ `
   uniform float uTime;
   uniform float uPixelRatio;
+  uniform float uPointScale;
   uniform float uTreeVis;
 
   attribute float aProgress;
@@ -348,7 +366,7 @@ const TRAIL_VERTEX_SHADER = /* glsl */ `
     float twinkle = 0.42 + 0.58 * sin(uTime * 3.4 + aPhase);
     float depthScale = clamp(9.8 / max(1.8, -mvPos.z), 0.42, 1.9);
     float sizeBoost = 1.0 + wave * 0.55 * aCore;
-    gl_PointSize = clamp(aSize * sizeBoost * depthScale * uPixelRatio, 1.1, 5.2 * uPixelRatio);
+    gl_PointSize = clamp(aSize * sizeBoost * depthScale * uPixelRatio * uPointScale, 1.1, 5.2 * uPixelRatio * uPointScale);
 
     // Delicate shimmering stardust hugging the soft velvet mist band
     vColor = aColor * (0.48 + wave * (0.85 + 0.52 * aCore));
@@ -376,6 +394,7 @@ const TRAIL_FRAGMENT_SHADER = /* glsl */ `
 const FAIRY_LIGHT_VERTEX_SHADER = /* glsl */ `
   uniform float uTime;
   uniform float uPixelRatio;
+  uniform float uPointScale;
   uniform float uTreeVis;
 
   attribute vec3 aColor;
@@ -391,7 +410,7 @@ const FAIRY_LIGHT_VERTEX_SHADER = /* glsl */ `
 
     float pulse = 0.38 + 0.62 * pow(0.5 + 0.5 * sin(uTime * 2.1 + aPhase), 2.0);
     float depthScale = clamp(9.8 / max(2.0, -mvPos.z), 0.42, 1.85);
-    gl_PointSize = clamp(aSize * (0.8 + 0.42 * pulse) * depthScale * uPixelRatio, 2.0, 7.2 * uPixelRatio);
+    gl_PointSize = clamp(aSize * (0.8 + 0.42 * pulse) * depthScale * uPixelRatio * uPointScale, 2.0, 7.2 * uPixelRatio * uPointScale);
 
     // Peak twinkle delicately kisses Bloom threshold (~1.05) for warm cozy tree-interior glow
     vColor = aColor * (0.68 + pulse * 0.52);
@@ -416,6 +435,7 @@ const FAIRY_LIGHT_FRAGMENT_SHADER = /* glsl */ `
 const GROUND_SPARKLE_VERTEX_SHADER = /* glsl */ `
   uniform float uTime;
   uniform float uPixelRatio;
+  uniform float uPointScale;
   uniform float uWish;
   attribute float aSize;
   attribute float aPhase;
@@ -429,7 +449,7 @@ const GROUND_SPARKLE_VERTEX_SHADER = /* glsl */ `
     float pool = smoothstep(14.5, 0.8, r);
     float twinkle = 0.48 + 0.52 * sin(uTime * 1.8 + aPhase);
     float depthScale = clamp(9.8 / max(2.0, -mvPos.z), 0.38, 1.8);
-    gl_PointSize = clamp(aSize * depthScale * uPixelRatio, 1.1, 3.8 * uPixelRatio);
+    gl_PointSize = clamp(aSize * depthScale * uPixelRatio * uPointScale, 1.1, 3.8 * uPixelRatio * uPointScale);
     vAlpha = (0.18 + 0.58 * pool) * (0.55 + 0.45 * twinkle) * mix(1.0, 0.24, uWish);
   }
 `;
@@ -447,6 +467,7 @@ const GROUND_SPARKLE_FRAGMENT_SHADER = /* glsl */ `
 const SNOW_VERTEX_SHADER = /* glsl */ `
   uniform float uTime;
   uniform float uPixelRatio;
+  uniform float uPointScale;
   uniform float uWish;
   attribute float aScale;
   attribute float aPhase;
@@ -458,7 +479,7 @@ const SNOW_VERTEX_SHADER = /* glsl */ `
     pos.x += sin(uTime * 0.52 + aPhase) * 0.42;
     vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
     gl_Position = projectionMatrix * mvPos;
-    gl_PointSize = clamp((4.2 + aScale * 6.8) * uPixelRatio / max(2.6, -mvPos.z), 1.4, 5.8 * uPixelRatio);
+    gl_PointSize = clamp((4.2 + aScale * 6.8) * uPixelRatio * uPointScale / max(2.6, -mvPos.z), 1.4, 5.8 * uPixelRatio * uPointScale);
     vAlpha = (0.30 + 0.58 * aScale) * smoothstep(-22.0, -2.0, mvPos.z) * mix(1.0, 0.32, uWish);
   }
 `;
@@ -519,7 +540,13 @@ function ChristmasSceneContent({
   onStarClick,
   onFpsSample,
 }: ChristmasTreeCanvasProps) {
-  const { gl, camera } = useThree();
+  const { gl, camera, size } = useThree();
+  const framing = useMemo(
+    () => computeResponsiveFraming(size.width, size.height),
+    [size.width, size.height],
+  );
+  const framingRef = useRef(framing);
+  const lastFramingKeyRef = useRef("");
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const treeGroupRef = useRef<THREE.Group | null>(null);
   const trunkRef = useRef<THREE.Mesh | null>(null);
@@ -590,13 +617,14 @@ function ChristmasSceneContent({
     };
   }, [wishText]);
 
-  // Eagerly update precomputed wish coordinates & active text mask whenever wish text or loaded fonts change
+  // Eagerly update precomputed wish coordinates & active text mask whenever wish text, orientation, or loaded fonts change
   useEffect(() => {
     const geo = foliageGeoRef.current;
     if (!geo) return;
     const { positions: nextPositions, textMask: nextMask } = sampleWishTextLayout(
       wishText,
       foliage.count,
+      { portrait: framing.isPortrait },
     );
     const posAttr = geo.getAttribute("aWishPos") as THREE.BufferAttribute | undefined;
     if (posAttr && posAttr.array.length === nextPositions.length) {
@@ -613,7 +641,7 @@ function ChristmasSceneContent({
     } else {
       geo.setAttribute("aIsText", new THREE.BufferAttribute(nextMask, 1));
     }
-  }, [wishText, foliage.count, fontVersion]);
+  }, [wishText, foliage.count, fontVersion, framing.isPortrait]);
 
   useEffect(() => {
     if (auroraOpen) {
@@ -635,12 +663,27 @@ function ChristmasSceneContent({
     };
   }, [wishRevealed]);
 
+  // Sync camera framing on initial mount and orientation/aspect changes so portrait phones frame the whole tree cleanly
+  useEffect(() => {
+    framingRef.current = framing;
+    const key = `${framing.isPortrait ? "P" : "L"}-${Math.round(framing.distance * 10)}`;
+    if (lastFramingKeyRef.current === key) return;
+    lastFramingKeyRef.current = key;
+    prevAuroraCamOffsetRef.current = 0;
+    camera.position.set(0, framing.cameraY, framing.distance);
+    if (controlsRef.current) {
+      controlsRef.current.target.set(0, framing.targetY, 0);
+      controlsRef.current.update();
+    }
+  }, [framing, camera]);
+
   useEffect(() => {
     if (resetSignal === 0) return;
     prevAuroraCamOffsetRef.current = 0;
-    camera.position.set(0, 0.35, 9.5);
+    const cur = framingRef.current;
+    camera.position.set(0, cur.cameraY, cur.distance);
     if (controlsRef.current) {
-      controlsRef.current.target.set(0, 0.15, 0);
+      controlsRef.current.target.set(0, cur.targetY, 0);
       controlsRef.current.update();
     }
   }, [resetSignal, camera]);
@@ -676,7 +719,8 @@ function ChristmasSceneContent({
           uWish: { value: 0 },
           uAurora: { value: 0 },
           uGalaxy: { value: 0 },
-          uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 1.5) },
+          uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+          uPointScale: { value: 1.0 },
           uPineAtlas: { value: pineAtlas },
         },
         vertexShader: FOLIAGE_VERTEX_SHADER,
@@ -692,7 +736,8 @@ function ChristmasSceneContent({
       new THREE.ShaderMaterial({
         uniforms: {
           uTime: { value: 0 },
-          uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 1.5) },
+          uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+          uPointScale: { value: 1.0 },
           uTreeVis: { value: 1 },
         },
         vertexShader: VELVET_MIST_VERTEX_SHADER,
@@ -709,7 +754,8 @@ function ChristmasSceneContent({
       new THREE.ShaderMaterial({
         uniforms: {
           uTime: { value: 0 },
-          uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 1.5) },
+          uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+          uPointScale: { value: 1.0 },
           uTreeVis: { value: 1 },
         },
         vertexShader: TRAIL_VERTEX_SHADER,
@@ -726,7 +772,8 @@ function ChristmasSceneContent({
       new THREE.ShaderMaterial({
         uniforms: {
           uTime: { value: 0 },
-          uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 1.5) },
+          uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+          uPointScale: { value: 1.0 },
           uTreeVis: { value: 1 },
         },
         vertexShader: FAIRY_LIGHT_VERTEX_SHADER,
@@ -743,7 +790,8 @@ function ChristmasSceneContent({
       new THREE.ShaderMaterial({
         uniforms: {
           uTime: { value: 0 },
-          uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 1.5) },
+          uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+          uPointScale: { value: 1.0 },
           uWish: { value: 0 },
         },
         vertexShader: GROUND_SPARKLE_VERTEX_SHADER,
@@ -759,7 +807,8 @@ function ChristmasSceneContent({
       new THREE.ShaderMaterial({
         uniforms: {
           uTime: { value: 0 },
-          uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 1.5) },
+          uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+          uPointScale: { value: 1.0 },
           uWish: { value: 0 },
         },
         vertexShader: SNOW_VERTEX_SHADER,
@@ -882,24 +931,30 @@ function ChristmasSceneContent({
     const treeVis =
       Math.max(0, 1 - scatterSmooth * 1.25) * (1 - 0.52 * auroraSmooth) * (1 - galaxySmooth);
 
+    const ps = framingRef.current.pointScale;
+
     foliageMaterial.uniforms.uTime.value = t;
     foliageMaterial.uniforms.uScatter.value = scatterSmooth;
     foliageMaterial.uniforms.uWish.value = wishSmooth;
     foliageMaterial.uniforms.uAurora.value = auroraSmooth;
     foliageMaterial.uniforms.uGalaxy.value = galaxySmooth;
     foliageMaterial.uniforms.uPixelRatio.value = pr;
+    foliageMaterial.uniforms.uPointScale.value = ps;
 
     velvetMistMaterial.uniforms.uTime.value = t;
     velvetMistMaterial.uniforms.uTreeVis.value = treeVis;
     velvetMistMaterial.uniforms.uPixelRatio.value = pr;
+    velvetMistMaterial.uniforms.uPointScale.value = ps;
 
     trailMaterial.uniforms.uTime.value = t;
     trailMaterial.uniforms.uTreeVis.value = treeVis;
     trailMaterial.uniforms.uPixelRatio.value = pr;
+    trailMaterial.uniforms.uPointScale.value = ps;
 
     fairyMaterial.uniforms.uTime.value = t;
     fairyMaterial.uniforms.uTreeVis.value = treeVis;
     fairyMaterial.uniforms.uPixelRatio.value = pr;
+    fairyMaterial.uniforms.uPointScale.value = ps;
 
     const backdropDarken = Math.max(wishSmooth, galaxySmooth * 0.78);
     skyMaterial.uniforms.uWish.value = backdropDarken;
@@ -908,10 +963,12 @@ function ChristmasSceneContent({
     groundMaterial.uniforms.uWish.value = backdropDarken;
     groundSparkleMaterial.uniforms.uTime.value = t;
     groundSparkleMaterial.uniforms.uPixelRatio.value = pr;
+    groundSparkleMaterial.uniforms.uPointScale.value = ps;
     groundSparkleMaterial.uniforms.uWish.value = backdropDarken;
 
     snowMaterial.uniforms.uTime.value = t;
     snowMaterial.uniforms.uPixelRatio.value = pr;
+    snowMaterial.uniforms.uPointScale.value = ps;
     snowMaterial.uniforms.uWish.value = backdropDarken * 0.7;
 
     // Consume index-finger horizontal swipe impulse into buttery rotational inertia
@@ -1341,27 +1398,25 @@ function ChristmasSceneContent({
       {/* Mouse & Touch Orbit Controls */}
       <OrbitControls
         ref={controlsRef}
-        target={[0, 0.15, 0]}
+        target={[0, framing.targetY, 0]}
         enablePan={false}
         enableDamping
         dampingFactor={0.06}
-        minDistance={4.8}
-        maxDistance={12.5}
+        minDistance={framing.isPortrait ? 6.2 : 4.8}
+        maxDistance={Math.max(12.5, framing.distance + 4.5)}
         minPolarAngle={Math.PI * 0.22}
         maxPolarAngle={Math.PI * 0.525}
       />
 
-      {/* Tuned Bloom: Soft velvety aura on rising spiral, golden star, and luminous wish typography */}
-      {tier !== "lite" && (
-        <EffectComposer multisampling={0}>
-          <Bloom
-            mipmapBlur
-            luminanceThreshold={0.84}
-            luminanceSmoothing={0.30}
-            intensity={0.68}
-          />
-        </EffectComposer>
-      )}
+      {/* Tuned Bloom: Keep soft velvety aura active across desktop and mobile */}
+      <EffectComposer multisampling={0}>
+        <Bloom
+          mipmapBlur
+          luminanceThreshold={0.84}
+          luminanceSmoothing={0.30}
+          intensity={tier === "lite" ? 0.58 : 0.68}
+        />
+      </EffectComposer>
     </>
   );
 }
@@ -1369,10 +1424,10 @@ function ChristmasSceneContent({
 export function ChristmasTreeCanvas(props: ChristmasTreeCanvasProps) {
   return (
     <Canvas
-      dpr={props.tier === "lite" ? [1, 1.15] : [1, 1.5]}
+      dpr={props.tier === "lite" ? [1, 1.5] : [1, 2]}
       camera={{ position: [0, 0.35, 9.5], fov: 42, near: 0.1, far: 100 }}
       gl={{
-        antialias: props.tier !== "lite",
+        antialias: true,
         powerPreference: "high-performance",
         toneMapping: THREE.ACESFilmicToneMapping,
         toneMappingExposure: 1.05,

@@ -265,10 +265,12 @@ export function ChristmasWishStudio() {
   }, [openAurora, returnToTree, toggleGestureCamera, triggerPinchAt]);
 
   const handleFpsSample = useCallback((fps: number) => {
-    if (performance.now() - mountedAtRef.current < 3000) return;
-    if (fps < 36) {
+    if (performance.now() - mountedAtRef.current < 5000) return;
+    // Allow 30fps devices (e.g. iPhone Low Power Mode) to keep full Bloom & balanced fidelity;
+    // only step down if sustained FPS drops below 22.
+    if (fps < 22) {
       lowFpsStreakRef.current += 1;
-      if (lowFpsStreakRef.current >= 3) {
+      if (lowFpsStreakRef.current >= 5) {
         setEffectiveTier((prev) =>
           prev === "high" ? "balanced" : prev === "balanced" ? "lite" : "lite",
         );

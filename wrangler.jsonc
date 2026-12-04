@@ -1,7 +1,8 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "christmas-wish-tree",
+  "name": "tree",
   "main": "./worker/index.ts",
+  "workers_dev": true,
   "compatibility_date": "2026-05-15",
   "compatibility_flags": ["nodejs_compat"],
   "observability": {

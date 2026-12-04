@@ -183,6 +183,7 @@ function fillTrackedTextCentered(
 export function sampleWishTextLayout(
   wishText: string,
   count: number,
+  options?: { portrait?: boolean },
 ): WishSampleResult {
   const normalized = normalizeWish(wishText) || DEFAULT_WISH_TEXT;
   const out = new Float32Array(count * 3);
@@ -202,13 +203,14 @@ export function sampleWishTextLayout(
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
 
-  const maxWidth = 1320;
+  const portrait = Boolean(options?.portrait);
+  const maxWidth = portrait ? 920 : 1320;
   const fontWeight = 400;
   const trackingRatio = 0.085;
-  let fontSize = 90;
+  let fontSize = portrait ? 82 : 90;
   let lines: string[] = [];
 
-  for (const size of [90, 80, 70, 60, 52]) {
+  for (const size of portrait ? [82, 74, 66, 58, 50] : [90, 80, 70, 60, 52]) {
     ctx.font = `${fontWeight} ${size}px ${WISH_FONT_FAMILY}`;
     const trackingPx = size * trackingRatio;
     const wrapped = wrapWishLines(
@@ -219,8 +221,8 @@ export function sampleWishTextLayout(
     );
     fontSize = size;
     lines = wrapped;
-    if (wrapped.length <= 3 || size === 52) {
-      lines = wrapped.slice(0, 4);
+    if (wrapped.length <= (portrait ? 4 : 3) || size === (portrait ? 50 : 52)) {
+      lines = wrapped.slice(0, portrait ? 5 : 4);
       break;
     }
   }
@@ -249,9 +251,10 @@ export function sampleWishTextLayout(
     [pts[i], pts[j]] = [pts[j], pts[i]];
   }
 
-  // Gently flatten vertical height (~0.88x) for sleeker, slightly wider letter proportions
-  const scaleX = 6.4 / canvas.width;
-  const scaleY = (2.88 * 0.88) / canvas.height;
+  // Gently flatten vertical height (~0.88x) for sleeker, slightly wider letter proportions.
+  // On portrait phones, keep horizontal span compact so text never clips past screen edges.
+  const scaleX = (portrait ? 4.6 : 6.4) / canvas.width;
+  const scaleY = (portrait ? 2.55 : 2.88 * 0.88) / canvas.height;
   // Allocate 1-2 crisp particles per sampled thin-stroke pixel; NEVER assign surplus particles as text!
   const textSlots =
     pts.length > 0
@@ -307,7 +310,7 @@ export function buildFoliageData(
   tier: QualityTier,
   wishText: string,
 ): FoliageData {
-  const tuftsPerSpray = tier === "lite" ? 28 : tier === "balanced" ? 48 : 68;
+  const tuftsPerSpray = tier === "lite" ? 34 : tier === "balanced" ? 56 : 68;
   const count = sprays.length * tuftsPerSpray;
   const rand = createRng(20261201);
 
@@ -539,7 +542,7 @@ export interface VelvetMistData {
  * Pure-particle velvety blurred mist puffs hugging the outer spiral (ZERO sharp tube edges!).
  */
 export function buildSpiralVelvetMist(tier: QualityTier): VelvetMistData {
-  const count = tier === "lite" ? 420 : tier === "balanced" ? 720 : 1050;
+  const count = tier === "lite" ? 520 : tier === "balanced" ? 880 : 1050;
   const rand = createRng(77123);
 
   const positions = new Float32Array(count * 3);
@@ -581,7 +584,7 @@ export interface WindingTrailData {
  * Ultra-fine diamond stardust particles swirling gracefully around the velvety blurred spiral band.
  */
 export function buildWindingTrailData(tier: QualityTier): WindingTrailData {
-  const samples = tier === "lite" ? 1800 : tier === "balanced" ? 3200 : 4800;
+  const samples = tier === "lite" ? 2200 : tier === "balanced" ? 3800 : 4800;
   const rand = createRng(88421);
 
   const positions = new Float32Array(samples * 3);
@@ -656,7 +659,7 @@ export function buildFairyLightsData(
   sprays: PineSpray[],
   tier: QualityTier,
 ): FairyLightsData {
-  const count = tier === "lite" ? 200 : tier === "balanced" ? 310 : 420;
+  const count = tier === "lite" ? 240 : tier === "balanced" ? 360 : 420;
   const rand = createRng(314159);
   const positions = new Float32Array(count * 3);
   const colors = new Float32Array(count * 3);

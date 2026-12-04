@@ -1236,10 +1236,16 @@ export function renderAt(
 
 export function detectInitialPerformanceTier(): PerformanceTier {
   if (typeof navigator === "undefined") return "high";
+  const ua = navigator.userAgent;
+  const isIOS = /iPhone|iPad|iPod/i.test(ua);
+  const mobile = isIOS || /Android|Mobile/i.test(ua);
   const cores = navigator.hardwareConcurrency ?? 8;
-  const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8;
-  const mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
-  if ((mobile && (cores <= 4 || memory <= 4)) || cores <= 2) return "lite";
-  if (mobile || cores <= 4 || memory <= 4) return "balanced";
+  const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+
+  // iOS Safari caps/spoofs hardwareConcurrency (often 4 or 2) and omits deviceMemory;
+  // modern iPhones handle "balanced" (with Bloom & crisp DPR) smoothly.
+  if (isIOS) return "balanced";
+  if ((memory !== undefined && memory <= 2) || (!mobile && cores <= 2)) return "lite";
+  if (mobile || cores <= 4 || (memory !== undefined && memory <= 4)) return "balanced";
   return "high";
 }
