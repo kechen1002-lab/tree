@@ -11,9 +11,10 @@ import {
 } from "../lib/mediapipe-hands";
 import {
   RECORDING_MAX_SECONDS,
-  startCanvas16x9Recording,
+  startCanvasVideoRecording,
   type CanvasRecorderSession,
   type RecordedVideoResult,
+  type VideoAspectRatio,
 } from "../lib/video-recorder";
 import { DEFAULT_WISH_TEXT, validateWish } from "../lib/wish-rules";
 import { ChristmasTreeCanvas } from "./christmas-tree-canvas";
@@ -89,12 +90,24 @@ export function ChristmasWishStudio() {
   const [inviteReady, setInviteReady] = useState(false);
   const [inviteDismissed, setInviteDismissed] = useState(false);
 
-  // 16:9 video recording state
+  // Responsive video recording state (PC: 16:9, Mobile: 9:16)
+  const [recordRatio, setRecordRatio] = useState<VideoAspectRatio>("16:9");
   const [isRecording, setIsRecording] = useState(false);
   const [recordingRemainingSec, setRecordingRemainingSec] = useState(RECORDING_MAX_SECONDS);
   const [recordedVideo, setRecordedVideo] = useState<RecordedVideoResult | null>(null);
   const [recordError, setRecordError] = useState<string | null>(null);
   const [savingVideo, setSavingVideo] = useState(false);
+
+  useEffect(() => {
+    const syncRatio = () => {
+      const mobileOrPortrait =
+        window.innerWidth < 900 || window.innerHeight > window.innerWidth;
+      setRecordRatio(mobileOrPortrait ? "9:16" : "16:9");
+    };
+    syncRatio();
+    window.addEventListener("resize", syncRatio);
+    return () => window.removeEventListener("resize", syncRatio);
+  }, []);
 
   useEffect(() => {
     mountedAtRef.current = performance.now();
@@ -289,8 +302,9 @@ export function ChristmasWishStudio() {
         return;
       }
       try {
-        const session = startCanvas16x9Recording({
+        const session = startCanvasVideoRecording({
           sourceCanvas: liveCanvas,
+          ratio: recordRatio,
           durationSec: RECORDING_MAX_SECONDS,
           fps: 30,
           onTick: (_elapsed, remaining) => {
@@ -324,7 +338,7 @@ export function ChristmasWishStudio() {
         );
       }
     }, 180);
-  }, [isRecording]);
+  }, [isRecording, recordRatio]);
 
   const triggerVideoDownload = useCallback((video: RecordedVideoResult) => {
     const link = document.createElement("a");
@@ -350,7 +364,7 @@ export function ChristmasWishStudio() {
           try {
             await navigator.share({
               files: [file],
-              title: "3D 圣诞树 16:9 视频",
+              title: `3D 圣诞树 ${recordedVideo.ratioLabel} 视频`,
             });
             return;
           } catch (err: unknown) {
@@ -519,11 +533,13 @@ export function ChristmasWishStudio() {
       {/* Hidden local-only camera video element for MediaPipe Hands (off by default; press C to toggle) */}
       <video ref={videoRef} playsInline muted className="hidden" />
 
-      {/* Fullscreen Pure 3D Christmas Tree Stage (switches to exact 16:9 viewfinder while recording) */}
+      {/* Fullscreen Pure 3D Christmas Tree Stage (switches to exact 16:9 on PC / 9:16 on mobile while recording) */}
       <div
         className={
           isRecording
-            ? "relative aspect-video w-full max-h-full max-w-[calc(100dvh*16/9)] cursor-grab overflow-hidden ring-1 ring-amber-200/35 active:cursor-grabbing"
+            ? recordRatio === "9:16"
+              ? "relative aspect-[9/16] h-full max-w-full max-h-[calc(100vw*16/9)] cursor-grab overflow-hidden ring-1 ring-amber-200/35 active:cursor-grabbing"
+              : "relative aspect-video w-full max-h-full max-w-[calc(100dvh*16/9)] cursor-grab overflow-hidden ring-1 ring-amber-200/35 active:cursor-grabbing"
             : "absolute inset-0 h-full w-full cursor-grab active:cursor-grabbing"
         }
         aria-label="3D 圣诞树互动舞台"
@@ -558,13 +574,13 @@ export function ChristmasWishStudio() {
               className="inline-flex items-center gap-2 rounded-full border border-white/[0.14] bg-[#0a1636]/[0.42] px-3.5 py-2 text-xs font-medium tracking-[0.03em] text-[#FAF5EC]/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_12px_32px_rgba(2,8,28,0.42)] backdrop-blur-[16px] transition duration-200 hover:border-amber-200/45 hover:bg-[#10204c]/[0.58] hover:text-amber-100 active:scale-95"
             >
               <Video className="h-3.5 w-3.5 text-amber-200/90" />
-              <span>保存 16:9 视频</span>
+              <span>保存 {recordRatio} 视频</span>
             </button>
           ) : (
             <div className="inline-flex items-center gap-2 rounded-full border border-amber-200/35 bg-[#0a1636]/[0.72] py-1.5 pr-2 pl-3.5 text-xs text-[#FAF5EC] shadow-[0_12px_36px_rgba(2,8,28,0.55)] backdrop-blur-[16px]">
               <span className="h-2 w-2 animate-pulse rounded-full bg-rose-400 shadow-[0_0_10px_rgba(251,113,133,0.95)]" />
               <span className="tabular-nums">
-                16:9 录制中 · {String(recordingRemainingSec).padStart(2, "0")}s
+                {recordRatio} 录制中 · {String(recordingRemainingSec).padStart(2, "0")}s
               </span>
               <button
                 type="button"
@@ -615,7 +631,7 @@ export function ChristmasWishStudio() {
             <div className="mb-3.5 flex items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-medium tracking-[0.04em] text-[#FFFBF2]">
-                  16:9 圣诞树视频已生成
+                  {recordedVideo.ratioLabel} 圣诞树视频已生成
                 </h2>
                 <p
                   style={{ fontFamily: "var(--font-meta)" }}
@@ -635,7 +651,7 @@ export function ChristmasWishStudio() {
               </button>
             </div>
 
-            <div className="overflow-hidden rounded-2xl border border-white/[0.12] bg-[#040814]">
+            <div className="flex justify-center overflow-hidden rounded-2xl border border-white/[0.12] bg-[#040814]">
               <video
                 src={recordedVideo.url}
                 playsInline
@@ -643,7 +659,11 @@ export function ChristmasWishStudio() {
                 loop
                 muted
                 controls
-                className="aspect-video w-full block bg-[#060b1d] object-contain"
+                className={
+                  recordedVideo.ratioLabel === "9:16"
+                    ? "block aspect-[9/16] max-h-[56dvh] w-auto bg-[#060b1d] object-contain"
+                    : "block aspect-video w-full bg-[#060b1d] object-contain"
+                }
               />
             </div>
 

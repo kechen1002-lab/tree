@@ -11,6 +11,8 @@ export interface CoverCropRect {
   sh: number;
 }
 
+export type VideoAspectRatio = "16:9" | "9:16";
+
 export interface RecordedVideoResult {
   blob: Blob;
   url: string;
@@ -18,6 +20,7 @@ export interface RecordedVideoResult {
   mimeType: string;
   extension: "mp4" | "webm";
   label: "MP4" | "WebM";
+  ratioLabel: VideoAspectRatio;
   width: number;
   height: number;
   durationSec: number;
@@ -59,15 +62,30 @@ export function pickSupportedVideoMimeType(
   return { mimeType: "", extension: "webm", label: "WebM" };
 }
 
-export function compute16x9OutputSize(viewportWidth: number): {
+export function computeVideoOutputSize(
+  viewportWidth: number,
+  viewportHeight = 900,
+): {
   width: number;
   height: number;
+  ratioLabel: VideoAspectRatio;
   videoBitsPerSecond: number;
 } {
-  if (viewportWidth >= 900) {
-    return { width: 1920, height: 1080, videoBitsPerSecond: 6_000_000 };
+  const isPortraitOrMobile = viewportWidth < 900 || viewportHeight > viewportWidth;
+  if (isPortraitOrMobile) {
+    return {
+      width: 720,
+      height: 1280,
+      ratioLabel: "9:16",
+      videoBitsPerSecond: 4_500_000,
+    };
   }
-  return { width: 1280, height: 720, videoBitsPerSecond: 4_500_000 };
+  return {
+    width: 1920,
+    height: 1080,
+    ratioLabel: "16:9",
+    videoBitsPerSecond: 6_000_000,
+  };
 }
 
 export function computeCoverCropRect(
@@ -114,14 +132,16 @@ export interface CanvasRecorderSession {
   done: Promise<RecordedVideoResult | null>;
 }
 
-export function startCanvas16x9Recording(options: {
+export function startCanvasVideoRecording(options: {
   sourceCanvas: HTMLCanvasElement;
+  ratio?: VideoAspectRatio;
   durationSec?: number;
   fps?: number;
   onTick?: (elapsedSec: number, remainingSec: number) => void;
 }): CanvasRecorderSession {
   const {
     sourceCanvas,
+    ratio,
     durationSec = RECORDING_MAX_SECONDS,
     fps = 30,
     onTick,
@@ -136,7 +156,13 @@ export function startCanvas16x9Recording(options: {
     throw new Error("当前浏览器不支持视频编码，请改用 Safari 或 Chrome 打开。");
   }
 
-  const { width, height, videoBitsPerSecond } = compute16x9OutputSize(window.innerWidth);
+  const output =
+    ratio === "9:16"
+      ? { width: 720, height: 1280, ratioLabel: "9:16" as const, videoBitsPerSecond: 4_500_000 }
+      : ratio === "16:9"
+        ? { width: 1920, height: 1080, ratioLabel: "16:9" as const, videoBitsPerSecond: 6_000_000 }
+        : computeVideoOutputSize(window.innerWidth, window.innerHeight);
+  const { width, height, ratioLabel, videoBitsPerSecond } = output;
   const outCanvas = document.createElement("canvas");
   outCanvas.width = width;
   outCanvas.height = height;
@@ -249,6 +275,7 @@ export function startCanvas16x9Recording(options: {
       }
       const url = URL.createObjectURL(blob);
       const stamp = new Date().toISOString().slice(0, 10);
+      const ratioSlug = ratioLabel === "9:16" ? "9x16" : "16x9";
       const actualDuration = Math.max(
         1,
         Math.min(durationSec, Math.round((performance.now() - startedAt) / 100) / 10),
@@ -256,10 +283,11 @@ export function startCanvas16x9Recording(options: {
       resolve({
         blob,
         url,
-        filename: `christmas-tree-16x9-${stamp}.${extension}`,
+        filename: `christmas-tree-${ratioSlug}-${stamp}.${extension}`,
         mimeType: actualMime,
         extension,
         label,
+        ratioLabel,
         width,
         height,
         durationSec: actualDuration,
