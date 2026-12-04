@@ -1,0 +1,23 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "christmas-wish-tree",
+  "main": "./worker/index.ts",
+  "compatibility_date": "2026-05-15",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  // Create your D1 database in Cloudflare (`npx wrangler d1 create christmas-wishes-db`)
+  // or bind an existing D1 database in Cloudflare Dashboard -> Workers & Pages -> Bindings.
+  // When deploying via CLI, you can also add `"database_id": "<your-d1-id>"` here.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "christmas-wishes-db",
+      "migrations_dir": "drizzle"
+    }
+  ]
+}
